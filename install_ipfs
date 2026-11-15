@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Installe IPFS (Kubo) sur Linux : dernière version stable, vérification du hash, service utilisateur systemd.
+#
+#   ./install_ipfs               installe / met à jour Kubo + initialise le dépôt
+#   ./install_ipfs --service     + crée et active un service systemd utilisateur (démarre au boot)
+set -euo pipefail
+
+WITH_SERVICE=0
+[ "${1:-}" = "--service" ] && WITH_SERVICE=1
+
+case "$(uname -m)" in
+  x86_64)  ARCH=amd64 ;;
+  aarch64) ARCH=arm64 ;;
+  armv7l)  ARCH=arm ;;
+  *) echo "Architecture non supportée : $(uname -m)" >&2; exit 1 ;;
+esac
+
+SUDO=""
+[ "$(id -u)" -eq 0 ] || SUDO="sudo"
+
+# Dernière version stable (hors release candidates)
+VERSION="${KUBO_VERSION:-$(curl -fsSL https://dist.ipfs.tech/kubo/versions | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)}"
+[ -n "$VERSION" ] || { echo "Impossible de déterminer la dernière version de Kubo." >&2; exit 1; }
+echo "Kubo ${VERSION} (${ARCH})"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+FILE="kubo_${VERSION}_linux-${ARCH}.tar.gz"
+BASE="https://dist.ipfs.tech/kubo/${VERSION}"
+
+curl -fsSL "${BASE}/${FILE}" -o "${TMP}/${FILE}"
+curl -fsSL "${BASE}/${FILE}.sha512" -o "${TMP}/${FILE}.sha512"
+
+expected="$(awk '{print $1}' "${TMP}/${FILE}.sha512")"
+actual="$(sha512sum "${TMP}/${FILE}" | awk '{print $1}')"
+if [ "$expected" != "$actual" ]; then
+  echo "Hash SHA-512 invalide : téléchargement corrompu ou altéré, abandon." >&2
+  exit 1
+fi
+
+tar -xzf "${TMP}/${FILE}" -C "$TMP"
+( cd "${TMP}/kubo" && $SUDO bash install.sh )
+
+ipfs --version
+
+# Initialise le dépôt (~/.ipfs) une seule fois
+if [ ! -d "${IPFS_PATH:-$HOME/.ipfs}" ]; then
+  ipfs init
+fi
+
+if [ "$WITH_SERVICE" = "1" ]; then
+  mkdir -p "$HOME/.config/systemd/user"
+  cat > "$HOME/.config/systemd/user/ipfs.service" <<UNIT
+[Unit]
+Description=IPFS daemon (Kubo)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ipfs daemon --enable-gc
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+UNIT
+  systemctl --user daemon-reload
+  systemctl --user enable --now ipfs
+  loginctl enable-linger "$USER" 2>/dev/null || true
+  echo "Service actif :  systemctl --user status ipfs"
+else
+  echo "Lancer le nœud :  ipfs daemon"
+fi
+echo "Interface web : http://127.0.0.1:5001/webui"
