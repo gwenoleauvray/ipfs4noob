@@ -28,19 +28,39 @@ esac
 SUDO=""
 [ "$(id -u)" -eq 0 ] || SUDO="sudo"
 
-# Dernière version stable (hors release candidates)
-VERSION="${KUBO_VERSION:-$(curl -fsSL https://dist.ipfs.tech/kubo/versions | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)}"
-[ -n "$VERSION" ] || { echo "Impossible de déterminer la dernière version de Kubo." >&2; exit 1; }
+# curl avec délai : jamais d'attente infinie si un site ne répond pas
+CURL=(curl -fsSL --connect-timeout 15 --retry 2)
+DIST="https://dist.ipfs.tech/kubo"
+GH="https://github.com/ipfs/kubo/releases"
+
+# Dernière version stable (hors release candidates) : dist.ipfs.tech, sinon GitHub
+if [ -z "${KUBO_VERSION:-}" ]; then
+  echo "Recherche de la dernière version de Kubo…"
+  VERSION="$("${CURL[@]}" --max-time 30 "${DIST}/versions" 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+  if [ -z "$VERSION" ]; then
+    echo "dist.ipfs.tech ne répond pas, essai via GitHub…"
+    VERSION="$("${CURL[@]}" --max-time 30 -o /dev/null -w '%{url_effective}' "${GH}/latest" 2>/dev/null | sed -n 's#.*/releases/tag/##p' || true)"
+  fi
+else
+  VERSION="$KUBO_VERSION"
+fi
+[ -n "$VERSION" ] || { echo "Impossible de déterminer la dernière version de Kubo (ni dist.ipfs.tech ni GitHub ne répondent)." >&2; exit 1; }
 [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || { echo "Version invalide : $VERSION (format attendu : v0.43.2)" >&2; exit 1; }
 echo "Kubo ${VERSION} (${ARCH})"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 FILE="kubo_${VERSION}_linux-${ARCH}.tar.gz"
-BASE="https://dist.ipfs.tech/kubo/${VERSION}"
 
-curl -fsSL "${BASE}/${FILE}" -o "${TMP}/${FILE}"
-curl -fsSL "${BASE}/${FILE}.sha512" -o "${TMP}/${FILE}.sha512"
+# Télécharge l'archive et son empreinte depuis une même source (dist.ipfs.tech puis GitHub)
+fetch() {
+  local base="$1" host="${1#https://}"
+  echo "Téléchargement depuis ${host%%/*}…"
+  "${CURL[@]}" --max-time 30 "${base}/${FILE}.sha512" -o "${TMP}/${FILE}.sha512" 2>/dev/null || return 1
+  curl -fL --connect-timeout 15 --retry 2 --progress-bar "${base}/${FILE}" -o "${TMP}/${FILE}"
+}
+fetch "${DIST}/${VERSION}" || fetch "${GH}/download/${VERSION}" || {
+  echo "Téléchargement impossible (dist.ipfs.tech et GitHub)." >&2; exit 1; }
 
 expected="$(awk '{print $1}' "${TMP}/${FILE}.sha512")"
 actual="$(sha512sum "${TMP}/${FILE}" | awk '{print $1}')"
