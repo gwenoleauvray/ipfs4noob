@@ -6,7 +6,17 @@
 set -euo pipefail
 
 WITH_SERVICE=0
-[ "${1:-}" = "--service" ] && WITH_SERVICE=1
+case "${1:-}" in
+  "")        ;;
+  --service) WITH_SERVICE=1 ;;
+  *) echo "Option inconnue : $1 (seule option : --service)" >&2; exit 2 ;;
+esac
+
+# Le service systemd --user doit appartenir à l'utilisateur, pas à root
+if [ "$WITH_SERVICE" = "1" ] && [ "$(id -u)" -eq 0 ]; then
+  echo "Lancez --service en utilisateur normal (sudo sera demandé pour l'installation)." >&2
+  exit 1
+fi
 
 case "$(uname -m)" in
   x86_64)  ARCH=amd64 ;;
@@ -21,6 +31,7 @@ SUDO=""
 # Dernière version stable (hors release candidates)
 VERSION="${KUBO_VERSION:-$(curl -fsSL https://dist.ipfs.tech/kubo/versions | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)}"
 [ -n "$VERSION" ] || { echo "Impossible de déterminer la dernière version de Kubo." >&2; exit 1; }
+[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || { echo "Version invalide : $VERSION (format attendu : v0.43.2)" >&2; exit 1; }
 echo "Kubo ${VERSION} (${ARCH})"
 
 TMP="$(mktemp -d)"
@@ -41,11 +52,14 @@ fi
 tar -xzf "${TMP}/${FILE}" -C "$TMP"
 ( cd "${TMP}/kubo" && $SUDO bash install.sh )
 
-ipfs --version
+hash -r
+IPFS_BIN="$(command -v ipfs || true)"
+[ -n "$IPFS_BIN" ] || { echo "ipfs installé mais introuvable dans le PATH." >&2; exit 1; }
+"$IPFS_BIN" --version
 
 # Initialise le dépôt (~/.ipfs) une seule fois
 if [ ! -d "${IPFS_PATH:-$HOME/.ipfs}" ]; then
-  ipfs init
+  "$IPFS_BIN" init
 fi
 
 if [ "$WITH_SERVICE" = "1" ]; then
@@ -56,7 +70,7 @@ Description=IPFS daemon (Kubo)
 After=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/ipfs daemon --enable-gc
+ExecStart=${IPFS_BIN} daemon --enable-gc
 Restart=on-failure
 
 [Install]
@@ -64,7 +78,7 @@ WantedBy=default.target
 UNIT
   systemctl --user daemon-reload
   systemctl --user enable --now ipfs
-  loginctl enable-linger "$USER" 2>/dev/null || true
+  loginctl enable-linger "$(id -un)" 2>/dev/null || true
   echo "Service actif :  systemctl --user status ipfs"
 else
   echo "Lancer le nœud :  ipfs daemon"
