@@ -26,6 +26,6 @@ Interface web : <http://127.0.0.1:5001/webui>
 - **Un contenu ajouté est public** : toute personne connaissant le CID peut le récupérer tant qu'un nœud le conserve. Ne publiez pas de données privées.
 - Votre nœud annonce son adresse IP aux autres pairs (port 4001) ; sur une connexion personnelle, c'est visible.
 - Un contenu non « épinglé » (`ipfs pin add <CID>`) peut être supprimé par le ramasse-miettes.
-- Pour un serveur peu puissant : `ipfs init --profile=lowpower` (avant le premier lancement).
+- Machine peu puissante qui peine : `ipfs config profile apply lowpower`, puis redémarrer le nœud (profil hérité, rarement utile avec un Kubo récent).
 
 Pas de garantie — relisez `install_ipfs` avant de l'exécuter.
