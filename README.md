@@ -7,7 +7,9 @@ Getting started with IPFS on Linux, the easy way.
 ```bash
 ./install_ipfs             # installe la dernière version de Kubo, vérifie le hash SHA-512, initialise ~/.ipfs
 ./install_ipfs --service   # + démarrage automatique (service systemd utilisateur)
+KUBO_VERSION=v0.43.2 ./install_ipfs   # forcer une version précise
 ```
+Lancez-le en utilisateur normal : il demande `sudo` lui-même pour l'installation (et `--service` refuse de tourner en root).
 
 ## Premiers pas
 ```bash
